@@ -31,6 +31,9 @@ func _draw() -> void:
 	if page == "rig":
 		_draw_rig_page()
 		return
+	if page == "rig_zoom":
+		_draw_rig_zoom()
+		return
 	var cols: Array = UNIT_COLS if page == "units" else ENEMY_COLS
 	var ids: Array = GameData.UNIT_ORDER if page == "units" else GameData.ENEMIES.keys()
 	var cw := 1280.0 / cols.size()
@@ -91,6 +94,20 @@ func _draw_rig_page() -> void:
 				Puppet.draw(self, t, feet, ArtStyle.screen_size(t) * z, false, Puppet.rest())
 			else:
 				_draw_rig_zoomed(rig, feet, cells[i][1], z)
+		return
+
+
+## Close-up of each rig at rest, wound up and striking, for checking joints.
+func _draw_rig_zoom() -> void:
+	for id in GameData.UNIT_ORDER:
+		var rig = Rig.find(id)
+		if rig == null:
+			continue
+		var cells := [["静止", []], ["前摇满", [["windup", 1.0, 1.0]]], ["出手 0.08s", [["strike", 0.08, 1.0]]]]
+		for i in cells.size():
+			var feet := Vector2(200 + i * 420, 700)
+			Draw.text_c(self, Vector2(feet.x, 20), cells[i][0], 18, Color.WHITE)
+			_draw_rig_zoomed(rig, feet, {"g": Puppet.rest(), "layers": cells[i][1]}, 6.5)
 		return
 
 

@@ -169,7 +169,7 @@ func _poses(dir: String) -> void:
 	_veil.color.a = 0.0
 	var gallery := PoseGallery.new()
 	add_child(gallery)
-	for page in ["rig", "units", "enemies"]:
+	for page in ["rig", "rig_zoom", "units", "enemies"]:
 		gallery.page = page
 		gallery.queue_redraw()
 		await get_tree().process_frame

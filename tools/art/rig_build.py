@@ -12,6 +12,8 @@ Writes assets/art/<style>/rigs/<id>/<bone>.png      one image per part, stored a
 The spec is written in parts-sheet pixels so joints can be read straight off the sheet:
   scale   stored pixels per sheet pixel
   parts   {name: [x0, y0, x1, y1]} box of each part on the sheet
+  erase   {part: [[cx, cy, rx, ry], ...]} ellipses cleared to transparent before cutting, e.g. the
+          painted-in hollow of a sleeve opening, so the forearm drawn behind shows through it
   bones   [{name, parent?, part, pivot: [x, y], at: [x, y], r?}]
           pivot  where this bone's joint sits inside its own part
           at     where the joint sits inside the parent's part (root bones: relative to the feet)
@@ -53,10 +55,16 @@ def ink_line(img: Image.Image) -> Image.Image:
     return out
 
 
-def cut_part(sheet: np.ndarray, box, scale: float):
+def cut_part(sheet: np.ndarray, box, scale: float, erase=()):
     """Returns the stored part image and the stored-pixel position of sheet point (0, 0) in it."""
     x0, y0, x1, y1 = box
-    piece = clean_alpha(sheet[y0:y1, x0:x1])
+    piece = sheet[y0:y1, x0:x1].copy()
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    for cx, cy, rx, ry in erase:
+        d = np.sqrt(((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2)
+        keep = np.clip((d - 1.0) * max(rx, ry) / 2.0, 0.0, 1.0)  # ~2 px soft edge
+        piece[:, :, 3] = (piece[:, :, 3] * keep).astype(np.uint8)
+    piece = clean_alpha(piece)
     img = Image.fromarray(piece)
     w, h = max(1, round(img.width * scale)), max(1, round(img.height * scale))
     img = img.resize((w, h), Image.LANCZOS)
@@ -82,7 +90,7 @@ def build(rig_id: str, style: str) -> None:
     by_name = {b["name"]: b for b in spec["bones"]}
     origin = {}  # bone -> stored-pixel position of sheet (0, 0) in its part image
     for b in spec["bones"]:
-        img, o = cut_part(sheet, spec["parts"][b["part"]], scale)
+        img, o = cut_part(sheet, spec["parts"][b["part"]], scale, spec.get("erase", {}).get(b["part"], ()))
         img.save(out_dir / f"{b['name']}.png")
         origin[b["name"]] = o
 
