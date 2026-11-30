@@ -122,10 +122,12 @@ func draw(ci: CanvasItem, feet: Vector2, flip: bool, offs: Dictionary, g: Dictio
 	var mats := []
 	for s in slots:
 		mats.append(world[s["bone"]] * Transform2D(0.0, Vector2(0.5, 0.5), 0.0, -s["pivot"] * 0.5))
-	# The warm rim goes around the whole figure: every part's silhouette nudged 8 ways, under the art.
+	# The warm rim goes around the whole figure: every part's silhouette nudged around, under the art.
 	var rim := Color(RIM, alpha)
-	for d in 8:
-		var nudge := Transform2D(0.0, Vector2.from_angle(d * TAU / 8.0) * RIM_WIDTH)
+	var rim_s := Vector2(absf(float(g.get("sx", 1.0))), absf(float(g.get("sy", 1.0)))) * RIM_WIDTH
+	var steps := 16 if maxf(rim_s.x, rim_s.y) > 2.5 else 8
+	for d in steps:
+		var nudge := Transform2D(0.0, Vector2.from_angle(d * TAU / float(steps)) * rim_s)
 		for i in slots.size():
 			ci.draw_set_transform_matrix(nudge * mats[i])
 			ci.draw_texture(Puppet.silhouette(slots[i]["tex"]), Vector2.ZERO, rim)
