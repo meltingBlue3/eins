@@ -10,6 +10,9 @@ extends RefCounted
 ##   "pos": [[t, x, y], ...], "scl": [[t, sx, sy], ...]}}}}. Every key is an offset from the
 ##   rest pose (scale keys are multipliers), so clips add and blend freely. A key may end with
 ##   an ease for the segment that starts there: "lin", "in", "out" or "step" (default smooth).
+##   A clip may also carry "raise": {"slots": [bone, ...], "above": bone, "from": t, "to": t}: while it
+##   plays between those times, those parts are drawn just above `above` (a draw-order key, e.g. an
+##   arm that lives under a cape but swings up in front of it).
 
 const ArtStyle = preload("res://scripts/art_style.gd")
 const Puppet = preload("res://scripts/anim/puppet.gd")
@@ -54,15 +57,25 @@ func _init(dir: String) -> void:
 	var a = data.get("anchor")
 	if a != null:
 		anchor = {"bone": int(a["bone"]), "at": Vector2(a["x"], a["y"])}
+	var slot_of := {}
+	for i in slots.size():
+		for bone_name in names:
+			if names[bone_name] == slots[i]["bone"]:
+				slot_of[bone_name] = i
 	for clip_name in data["clips"]:
 		var c: Dictionary = data["clips"][clip_name]
+		var raise = null
+		if c.has("raise"):
+			var r: Dictionary = c["raise"]
+			raise = {"slots": r["slots"].map(func(n): return slot_of[n]), "above": slot_of[r["above"]],
+				"from": float(r["from"]), "to": float(r["to"])}
 		var tracks := {}
 		for bone_name in c["keys"]:
 			var tr := {}
 			for channel in c["keys"][bone_name]:
 				tr[channel] = _parse_keys(channel, c["keys"][bone_name][channel])
 			tracks[names[bone_name]] = tr
-		clips[clip_name] = {"len": float(c["len"]), "loop": c.get("loop", false), "tracks": tracks}
+		clips[clip_name] = {"len": float(c["len"]), "loop": c.get("loop", false), "tracks": tracks, "raise": raise}
 	height = _rest_height()
 
 
@@ -73,6 +86,9 @@ func add_clip(out: Dictionary, clip_name: String, t: float, weight := 1.0) -> vo
 		return
 	var length: float = c["len"]
 	t = fposmod(t, length) if c["loop"] else clampf(t, 0.0, length)
+	var raise = c["raise"]
+	if raise != null and weight >= 0.5 and t >= raise["from"] and t <= raise["to"]:
+		out["raise"] = raise
 	for bi in c["tracks"]:
 		var tr: Dictionary = c["tracks"][bi]
 		var o = out.get(bi)
@@ -102,6 +118,7 @@ func draw(ci: CanvasItem, feet: Vector2, flip: bool, offs: Dictionary, g: Dictio
 	if alpha <= 0.0:
 		return
 	var world := _world(feet, flip, offs, g)
+	var order := _order(offs)
 	var mats := []
 	for s in slots:
 		mats.append(world[s["bone"]] * Transform2D(0.0, Vector2(0.5, 0.5), 0.0, -s["pivot"] * 0.5))
@@ -113,16 +130,29 @@ func draw(ci: CanvasItem, feet: Vector2, flip: bool, offs: Dictionary, g: Dictio
 			ci.draw_set_transform_matrix(nudge * mats[i])
 			ci.draw_texture(Puppet.silhouette(slots[i]["tex"]), Vector2.ZERO, rim)
 	var tint: Color = g.get("tint", Color.WHITE)
-	for i in slots.size():
+	for i in order:
 		ci.draw_set_transform_matrix(mats[i])
 		ci.draw_texture(slots[i]["tex"], Vector2.ZERO, Color(tint, tint.a * alpha))
 	var flash: float = g.get("flash", 0.0)
 	if flash > 0.0:
 		var c: Color = g.get("flash_c", Color.WHITE)
-		for i in slots.size():
+		for i in order:
 			ci.draw_set_transform_matrix(mats[i])
 			ci.draw_texture(Puppet.silhouette(slots[i]["tex"]), Vector2.ZERO, Color(c, c.a * flash * alpha))
 	ci.draw_set_transform_matrix(Transform2D.IDENTITY)
+
+
+## Slot draw order, back to front, after any "raise" key from the playing clips.
+func _order(offs: Dictionary) -> Array:
+	var order := range(slots.size())
+	var raise = offs.get("raise")
+	if raise == null:
+		return order
+	order = order.filter(func(i): return not raise["slots"].has(i))
+	var at: int = order.find(raise["above"]) + 1
+	for i in raise["slots"].size():
+		order.insert(at + i, raise["slots"][i])
+	return order
 
 
 ## Where shots leave from (the rig's anchor) under this pose.
