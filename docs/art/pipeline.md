@@ -24,10 +24,7 @@
    - `godot_console --headless --path . --import`
    - `godot_console --path . -- --autoshot=<目录>`：同一帧会给每套画风各截一张图。
 4. **出对比图**：`python tools/art/compare_styles.py <截图目录> docs/acceptance/v<版本>`
-5. **评审**：用 agy 请 Gemini 看对比图。要在 Git Bash 里运行，PowerShell 5.1 传参会把引号弄坏。
-   ```bash
-   agy --model gemini-4-neon-medium --mode plan --print-timeout 300s -p "<评审提示词>"
-   ```
+5. **评审**：Claude 自己看对比图和截图。制作人 2026-11-30 起停用了 Gemini（agy），不要再调用。
 
 游戏里的接入点：
 - `scripts/art_style.gd`：画风列表；找不到贴图时自动退回灰盒画法。
@@ -63,3 +60,16 @@
 - 右上：带黄铜铆钉的木栈道。
 - 左下：起雾的深色海面。
 - 右下：长青苔的码头石墙。
+
+## 动画（v0.4.0）
+
+立绘都是单张图。动作不是逐帧画的，而是程序把立绘切成 4×8 的网格，每帧弯折网格：
+- 脚底一排固定在地上，越往上弯得越多。所以身体前倾、后仰、呼吸、跳起落地时，看起来像在用力，而不是一张卡片在平移。
+- `scripts/anim/puppet.gd`：把一张图按姿势（位移、拉伸、前倾、旋转、飘动、闪色）画成网格。
+- `scripts/anim/motion.gd`：根据战斗状态和事件算出每个角色每一帧的姿势。前摇直接读 sim 的攻击计时器，所以出手那一帧一定对上真实的伤害。
+- 调动作幅度：`godot_console --path . -- --poses=<目录>` 会输出全部角色和雾兽的关键帧总览（units.png、enemies.png）。
+- 看真实战斗：先运行 `godot_console --path . --fixed-fps 30 -- --clip=<目录> --clip-at=<秒> --clip-len=<秒>` 录下每一帧，再用 `python tools/art/frame_sheet.py sheet|gif <目录> <输出> --box x0 y0 x1 y1` 拼成总览图或动图。
+
+以后要做真正的逐帧动画，有两条路：
+- 在 Magpie 里接一个视频模型，从立绘生成动作视频，再切成帧。
+- 把立绘拆成头、身体、手臂、武器几个部件，用 Godot 自带的 Skeleton2D 做骨骼动画。这条路不需要付费工具，但要重新出分层的原图。

@@ -13,10 +13,8 @@ var blocker = null  # SimUnit currently holding this enemy, or null
 var atk_timer := 0.0
 var alive := true
 
-# Presentation cues.
+# Presentation cues: walking / attack direction, and a fixed offset so stacked enemies stay readable.
 var face := Vector2.RIGHT
-var lunge_t := 0.0
-var flash_t := 0.0
 var jitter := Vector2.ZERO
 
 

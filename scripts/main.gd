@@ -1,6 +1,8 @@
 extends Node
 ## Screen flow: title -> battle -> retry or title, with an ink fade between screens.
 ## `-- --autoshot=<dir>` plays the sample plan and saves screenshots, for visual QA.
+## `--fixed-fps 30 -- --clip=<dir> --clip-at=<sim s> --clip-len=<s>` saves every frame of a
+## stretch of the sample plan, for checking animation. `-- --poses=<dir>` saves the pose gallery.
 
 const TitleScreen = preload("res://scripts/title_screen.gd")
 const BattleScreen = preload("res://scripts/battle_screen.gd")
@@ -8,6 +10,7 @@ const AutoPlayer = preload("res://scripts/sim/auto_player.gd")
 const ArtStyle = preload("res://scripts/art_style.gd")
 const Settings = preload("res://scripts/settings.gd")
 const Draw = preload("res://scripts/ui/draw_util.gd")
+const PoseGallery = preload("res://scripts/anim/pose_gallery.gd")
 
 const FADE_OUT := 0.22
 const FADE_IN := 0.35
@@ -28,13 +31,27 @@ func _ready() -> void:
 	layer.add_child(_veil)
 
 	var shot_dir := ""
+	var clip_dir := ""
+	var clip_at := 40.0
+	var clip_len := 3.0
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--autoshot="):
 			shot_dir = arg.trim_prefix("--autoshot=")
+		elif arg.begins_with("--clip="):
+			clip_dir = arg.trim_prefix("--clip=")
+		elif arg.begins_with("--clip-at="):
+			clip_at = float(arg.trim_prefix("--clip-at="))
+		elif arg.begins_with("--clip-len="):
+			clip_len = float(arg.trim_prefix("--clip-len="))
+		elif arg.begins_with("--poses="):
+			_poses(arg.trim_prefix("--poses="))
+			return
 		elif arg.begins_with("--style="):
 			ArtStyle.select(arg.trim_prefix("--style="))
 	if shot_dir != "":
 		_autoshot(shot_dir)
+	elif clip_dir != "":
+		_clip(clip_dir, clip_at, clip_len)
 	else:
 		Settings.load_once()
 		show_title()
@@ -124,6 +141,39 @@ func _autoshot(dir: String) -> void:
 		await get_tree().process_frame
 	await get_tree().create_timer(2.4).timeout
 	await _shot(dir, "09_result")
+	get_tree().quit()
+
+
+## Fast-forwards the sample plan to `at`, then saves every frame for `length` sim seconds.
+## Run with `--fixed-fps 30` so frames are evenly spaced however slowly they save.
+func _clip(dir: String, at: float, length: float) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	start_battle()
+	while not (_current is BattleScreen and not _busy):
+		await get_tree().process_frame
+	var battle = _current
+	battle.enable_autoplay(AutoPlayer.stage_1_1_plan())
+	Engine.time_scale = 8.0
+	await _wait_sim(battle, at)
+	Engine.time_scale = 1.0
+	var i := 0
+	while battle.sim.time < at + length:
+		await _shot(dir, "f%03d" % i)
+		i += 1
+	get_tree().quit()
+
+
+## Saves the pose gallery (every unit and enemy in key animation frames).
+func _poses(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	_veil.color.a = 0.0
+	var gallery := PoseGallery.new()
+	add_child(gallery)
+	for page in ["units", "enemies"]:
+		gallery.page = page
+		gallery.queue_redraw()
+		await get_tree().process_frame
+		await _shot(dir, page)
 	get_tree().quit()
 
 

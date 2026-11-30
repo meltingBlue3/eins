@@ -172,6 +172,17 @@ func step(dt: float) -> void:
 	_check_end()
 
 
+## Breaks the unit <-> blocked-enemy reference cycles so a battle left mid-fight is freed.
+func dispose() -> void:
+	for u in units:
+		u.blocked.clear()
+	for e in enemies:
+		e.blocker = null
+	units.clear()
+	enemies.clear()
+	events.clear()
+
+
 # --- Rules -----------------------------------------------------------------
 
 func _find_path(from: Vector2i, to: Vector2i) -> Array[Vector2]:
@@ -213,15 +224,12 @@ func _spawn_due() -> void:
 func _tick_enemy(e, dt: float) -> void:
 	if not e.alive:
 		return
-	e.lunge_t = maxf(e.lunge_t - dt, 0.0)
-	e.flash_t = maxf(e.flash_t - dt, 0.0)
 	if e.blocker != null:
 		e.atk_timer -= dt
 		if e.atk_timer <= 0.0:
 			e.atk_timer += float(e.def["interval"])
 			e.face = (e.blocker.pos - e.pos).normalized()
-			e.lunge_t = 0.15
-			_damage_unit(e.blocker, _physical(e.def["atk"], e.blocker.def["def"]))
+			_damage_unit(e.blocker, _physical(e.def["atk"], e.blocker.def["def"]), e)
 		return
 
 	var move: float = float(e.def["speed"]) * dt
@@ -260,9 +268,6 @@ func _find_blocker(e):
 func _tick_unit(u, dt: float) -> void:
 	if not u.alive:
 		return
-	u.lunge_t = maxf(u.lunge_t - dt, 0.0)
-	u.flash_t = maxf(u.flash_t - dt, 0.0)
-	u.spawn_t = maxf(u.spawn_t - dt, 0.0)
 	u.atk_timer = maxf(u.atk_timer - dt, 0.0)
 	if u.atk_timer > 0.0:
 		return
@@ -281,7 +286,6 @@ func _tick_unit(u, dt: float) -> void:
 		return
 	u.atk_timer = float(u.def["interval"])
 	u.face = (target.pos - u.pos).normalized()
-	u.lunge_t = 0.15
 	var dmg: int
 	if u.def["damage"] == "arts":
 		dmg = int(float(u.def["atk"]) * (1.0 - float(target.def["res"]) / 100.0))
@@ -321,7 +325,6 @@ func _physical(atk, armor) -> int:
 
 func _damage_enemy(e, amount: int) -> void:
 	e.hp -= amount
-	e.flash_t = 0.08
 	events.append({"type": "hit", "enemy": e, "amount": amount})
 	if e.hp <= 0.0 and e.alive:
 		e.alive = false
@@ -332,10 +335,9 @@ func _damage_enemy(e, amount: int) -> void:
 		events.append({"type": "kill", "enemy": e})
 
 
-func _damage_unit(u, amount: int) -> void:
+func _damage_unit(u, amount: int, by = null) -> void:
 	u.hp -= amount
-	u.flash_t = 0.08
-	events.append({"type": "hurt", "unit": u, "amount": amount})
+	events.append({"type": "hurt", "unit": u, "amount": amount, "by": by})
 	if u.hp <= 0.0 and u.alive:
 		_remove_unit(u)
 		events.append({"type": "unit_down", "unit": u})

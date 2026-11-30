@@ -31,7 +31,7 @@ def styles_grid(shots: Path, out: Path) -> None:
     img = Image.new("RGB", (w * 2 + pad * 3, (h + lab + pad) * rows + pad), (12, 15, 22))
     draw = ImageDraw.Draw(img)
     for i, (sid, name) in enumerate(items):
-        shot = Image.open(shots / f"05_midgame_{sid}.png").convert("RGB").resize((w, h), Image.LANCZOS)
+        shot = Image.open(shots / f"06_midgame_{sid}.png").convert("RGB").resize((w, h), Image.LANCZOS)
         x = pad + (i % 2) * (w + pad)
         y = pad + (i // 2) * (h + lab + pad)
         draw.text((x + 6, y + 6), name, font=font, fill=GOLD)

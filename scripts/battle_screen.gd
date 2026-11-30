@@ -12,6 +12,8 @@ const BattleHud = preload("res://scripts/ui/battle_hud.gd")
 const Draw = preload("res://scripts/ui/draw_util.gd")
 const ArtStyle = preload("res://scripts/art_style.gd")
 const Settings = preload("res://scripts/settings.gd")
+const Puppet = preload("res://scripts/anim/puppet.gd")
+const Motion = preload("res://scripts/anim/motion.gd")
 
 const TILE := 80.0
 const HIGH_LIP := 14.0  # visible front wall of a high-ground tile
@@ -39,9 +41,12 @@ var _fx: Array = []
 var _flash := 0.0
 var _shake := 0.0
 var _shake_off := Vector2.ZERO
+var _shake_later := -1.0  # seconds until a delayed shake (a brute's killing shot landing)
 var _end_shown := false
 var _style_seen := -1
 var _flip := {}  # instance id -> facing left; kept so sprites don't flip on vertical moves
+var motion := Motion.new()
+var _hit_delay := {}  # enemy uid -> seconds until the shot fired at it this frame lands
 
 
 func _ready() -> void:
@@ -57,6 +62,12 @@ func _ready() -> void:
 	hud.retreat_pressed.connect(_on_retreat)
 	hud.retry_pressed.connect(func(): retry_requested.emit())
 	hud.title_pressed.connect(func(): title_requested.emit())
+
+
+func _exit_tree() -> void:
+	motion.ghosts.clear()
+	sim.dispose()
+	Puppet.clear_cache()
 
 
 func enable_autoplay(plan: Array) -> void:
@@ -86,6 +97,7 @@ func close_menus() -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
+	var steps := 0
 	if not paused and sim.status == "playing":
 		_acc = minf(_acc + delta * speed, 0.25)
 		while _acc >= SIM_DT:
@@ -93,6 +105,13 @@ func _process(delta: float) -> void:
 			if autoplayer != null:
 				autoplayer.update(sim)
 			sim.step(SIM_DT)
+			steps += 1
+	elif sim.status != "playing" and not paused:
+		steps = roundi(delta / SIM_DT)  # let exits and idles finish on the result screen
+	motion.update(sim, steps * SIM_DT)
+	for e in motion.footfalls:
+		if e.type == "brute":
+			_fx_dust(_enemy_feet(e), 0.0, 0.7)
 	if ArtStyle.current != _style_seen:
 		_style_seen = ArtStyle.current
 		hud.apply_style()
@@ -233,21 +252,29 @@ func _px_to_cell(px: Vector2) -> Vector2i:
 func _consume_events() -> void:
 	for ev in sim.events:
 		hud.on_event(ev)
+		var delay := 0.0
+		match ev["type"]:
+			"attack":
+				delay = _fx_attack(ev)
+				_hit_delay[ev["target"].uid] = delay
+			"hit", "kill":
+				delay = _hit_delay.get(ev["enemy"].uid, 0.0)
+		motion.on_event(ev, delay)
 		match ev["type"]:
 			"deploy":
 				var u = ev["unit"]
-				_fx_ring(_tp(u.pos), Color(u.def["color"]), 10.0, 60.0, 0.4)
+				var feet := _tp(u.pos) + Vector2(0, UNIT_FEET)
+				_fx_ring(feet, Color(u.def["color"]), 10.0, 60.0, 0.4, -Motion.DROP)
+				_fx_dust(feet, -Motion.DROP, 1.0)
 			"spawn":
 				_fx_ring(_tp(ev["enemy"].pos), Color("d9455f"), 10.0, 40.0, 0.35)
-			"attack":
-				_fx_attack(ev)
 			"hit":
-				if not Settings.show_damage:
-					continue
 				var e = ev["enemy"]
-				_fx_text(_tp(e.pos + e.jitter) + Vector2(randf_range(-18, 18), randf_range(-26, -12)), str(ev["amount"]), Color(1, 1, 1, 0.9), 15)
+				_fx.append({"k": "impact", "p": _enemy_center(e), "t": -delay, "d": 0.14, "ang": randf() * TAU})
+				if Settings.show_damage:
+					_fx_text(_enemy_center(e) + Vector2(randf_range(-18, 18), randf_range(-22, -8)), str(ev["amount"]), Color(1, 1, 1, 0.9), 15, -delay)
 			"heal":
-				var a = _tp(ev["unit"].pos) + Vector2(0, -26)
+				var a: Vector2 = _unit_anchor(ev["unit"])
 				var b = _tp(ev["target"].pos)
 				_fx.append({"k": "line", "a": a, "b": b + Vector2(0, -20), "t": 0.0, "d": 0.3, "c": Color("8af2a0"), "w": 4.0})
 				for i in 6:
@@ -256,20 +283,25 @@ func _consume_events() -> void:
 				_fx_text(b + Vector2(0, -26), "+%d" % ev["amount"], Color("8af2a0"), 18)
 			"hurt":
 				_fx_text(_tp(ev["unit"].pos) + Vector2(randf_range(-10, 10), -30), str(ev["amount"]), Color("ff8a7a"), 16)
+				if ev.get("by") != null:
+					_fx.append({"k": "impact", "p": _tp(ev["unit"].pos) + Vector2(0, -6), "t": 0.0, "d": 0.14, "ang": randf() * TAU})
 			"kill":
-				var p := _tp(ev["enemy"].pos + ev["enemy"].jitter)
-				var col := Color(ev["enemy"].def["color"]).lightened(0.3)
-				_fx_ring(p, col, 8.0, 46.0, 0.35)
-				for i in 7:
-					var ang := randf() * TAU
-					_fx.append({"k": "spark", "p": p, "v": Vector2(cos(ang), sin(ang)) * randf_range(60, 160), "t": 0.0, "d": 0.45, "c": col})
+				var e = ev["enemy"]
+				_hit_delay.erase(e.uid)
+				_fx_mist(_enemy_center(e), Color(e.def["color"]).lightened(0.45), -delay, 1.6 if e.type == "brute" else 1.0)
+				if e.type == "brute":
+					_shake_later = delay
 			"unit_down":
 				var u = ev["unit"]
-				_fx_ring(_tp(u.pos), Color("aaaaaa"), 20.0, 70.0, 0.6)
 				_fx_text(_tp(u.pos) + Vector2(0, -40), "%s 倒下" % u.def["name"], Color("ff8a7a"), 20)
+				_fx_mist(_tp(u.pos), Color(0.9, 0.9, 1.0), -0.2, 1.2)
 				_shake = 0.2
 			"retreat":
-				_fx_text(_tp(ev["unit"].pos) + Vector2(0, -40), "撤退 +%d 费用" % ev["refund"], Color("ffd36b"), 18)
+				var u = ev["unit"]
+				_fx_text(_tp(u.pos) + Vector2(0, -40), "撤退 +%d 费用" % ev["refund"], Color("ffd36b"), 18)
+				for i in 8:
+					_fx.append({"k": "spark", "p": _tp(u.pos) + Vector2(randf_range(-20, 20), randf_range(-30, 20)),
+						"v": Vector2(randf_range(-10, 10), randf_range(-110, -60)), "t": -randf() * 0.15, "d": 0.6, "c": Color("ffd98a")})
 			"leak":
 				_flash = 0.35
 				_shake = 0.3
@@ -277,28 +309,51 @@ func _consume_events() -> void:
 	sim.events.clear()
 
 
-func _fx_attack(ev: Dictionary) -> void:
+## Spawns the attack effect and returns how long until it reaches the target.
+func _fx_attack(ev: Dictionary) -> float:
 	var u = ev["unit"]
 	var e = ev["target"]
-	var a := _tp(u.pos) + Vector2(0, -26)  # shots leave from the hands, not the feet
-	var b := _tp(e.pos + e.jitter) + Vector2(0, -6)
+	var a := _unit_anchor(u)  # shots leave from the bow, staff or blade, not the feet
+	var b := _enemy_center(e)
 	match ev["kind"]:
 		"melee":
-			var ang := (b - a).angle()
-			_fx.append({"k": "slash", "p": b, "ang": ang, "t": 0.0, "d": 0.2, "c": Color(u.def["color"]).lightened(0.35)})
+			var ang := (b - _tp(u.pos)).angle()
+			_fx.append({"k": "slash", "p": b, "ang": ang, "t": -0.03, "d": 0.2, "c": Color(u.def["color"]).lightened(0.35)})
+			return 0.04
 		"ranged":
 			if ev["damage"] == "arts":
 				_fx.append({"k": "orb", "a": a, "b": b, "t": 0.0, "d": 0.24, "c": Color("c9a0ff")})
-			else:
-				_fx.append({"k": "arrow", "a": a, "b": b, "t": 0.0, "d": 0.16, "c": Color("f4ead2")})
+				return 0.24
+			_fx.append({"k": "arrow", "a": a, "b": b, "t": 0.0, "d": 0.16, "c": Color("f4ead2")})
+			return 0.16
+	return 0.0
 
 
-func _fx_ring(p: Vector2, c: Color, r0: float, r1: float, d: float) -> void:
-	_fx.append({"k": "ring", "p": p, "r0": r0, "r1": r1, "t": 0.0, "d": d, "c": c})
+## Effects may start with a negative `t`: they wait that long before showing.
+func _fx_ring(p: Vector2, c: Color, r0: float, r1: float, d: float, t := 0.0) -> void:
+	_fx.append({"k": "ring", "p": p, "r0": r0, "r1": r1, "t": t, "d": d, "c": c})
 
 
-func _fx_text(p: Vector2, text: String, c: Color, size: int) -> void:
-	_fx.append({"k": "text", "p": p, "s": text, "t": 0.0, "d": 0.75, "c": c, "z": size})
+func _fx_text(p: Vector2, text: String, c: Color, size: int, t := 0.0) -> void:
+	_fx.append({"k": "text", "p": p, "s": text, "t": t, "d": 0.75, "c": c, "z": size})
+
+
+## Puffs of dust kicked out sideways along the ground.
+func _fx_dust(feet: Vector2, t: float, scale: float) -> void:
+	for i in 6:
+		var side := -1.0 if i % 2 == 0 else 1.0
+		_fx.append({"k": "puff", "p": feet + Vector2(side * randf_range(4, 14), randf_range(-3, 3)) * scale,
+			"v": Vector2(side * randf_range(40, 90), randf_range(-24, -8)) * scale, "r": randf_range(5, 9) * scale,
+			"t": t, "d": randf_range(0.35, 0.5), "c": Color(0.86, 0.83, 0.76, 0.5)})
+
+
+## A fog beast boiling away: soft blobs drifting up and spreading.
+func _fx_mist(p: Vector2, c: Color, t: float, scale: float) -> void:
+	for i in 10:
+		var ang := randf() * TAU
+		_fx.append({"k": "puff", "p": p + Vector2(cos(ang), sin(ang) * 0.6) * randf_range(4, 18) * scale,
+			"v": Vector2(cos(ang) * randf_range(20, 50), randf_range(-70, -30)) * scale, "r": randf_range(7, 13) * scale,
+			"t": t, "d": randf_range(0.5, 0.8), "c": Color(c, 0.45)})
 
 
 func _toast(text: String, p: Vector2) -> void:
@@ -310,6 +365,10 @@ func _update_fx(delta: float) -> void:
 		f["t"] += delta
 	_fx = _fx.filter(func(f): return f["t"] < f["d"])
 	_flash = maxf(_flash - delta, 0.0)
+	if _shake_later >= 0.0:
+		_shake_later -= delta
+		if _shake_later < 0.0:
+			_shake = maxf(_shake, 0.14)
 	_shake = maxf(_shake - delta, 0.0)
 	_shake_off = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * 7.0 * (_shake / 0.3) if _shake > 0.0 else Vector2.ZERO
 
@@ -469,7 +528,7 @@ func _draw_placement() -> void:
 	if sim.deploy_block_reason(placing, hover_cell) == "":
 		var p := _tp(Vector2(hover_cell))
 		_draw_range(p, d)
-		_draw_unit_body(p, placing, 1.0, 0.6)
+		_draw_preview(p, placing)
 		draw_rect(_cell_rect(hover_cell), Color.WHITE, false, 2.0)
 
 
@@ -488,12 +547,18 @@ func _draw_actors() -> void:
 		list.append([u.pos.y + 0.25, 0, u])
 	for e in sim.enemies:
 		list.append([e.pos.y + e.jitter.y, 1, e])
+	for g in motion.ghosts:
+		var o = g["obj"]
+		list.append([o.pos.y + (o.jitter.y if g["enemy"] else 0.25), 2, g])
 	list.sort_custom(func(a, b): return a[0] < b[0])
 	for item in list:
-		if item[1] == 0:
-			_draw_unit(item[2])
-		else:
-			_draw_enemy(item[2])
+		match item[1]:
+			0:
+				_draw_unit(item[2])
+			1:
+				_draw_enemy(item[2])
+			2:
+				_draw_ghost(item[2])
 
 
 ## Remembers horizontal facing so a unit moving straight up or down keeps its last side.
@@ -504,20 +569,63 @@ func _facing_left(obj, face: Vector2) -> bool:
 	return _flip.get(key, false)
 
 
+func _unit_feet(u) -> Vector2:
+	return _tp(u.pos) + Vector2(0, UNIT_FEET)
+
+
+func _enemy_feet(e) -> Vector2:
+	return _tp(e.pos + e.jitter) + Vector2(0, float(e.def["size"]) * TILE * 0.8)
+
+
+## Middle of an enemy's body, where hits and shots land.
+func _enemy_center(e) -> Vector2:
+	var t := ArtStyle.tex("enemies", e.type)
+	if t == null:
+		return _tp(e.pos + e.jitter)
+	return _enemy_feet(e) - Vector2(0, ArtStyle.screen_size(t).y * 0.45)
+
+
+## Where a unit's shot or heal leaves from: the bow, staff or lantern under its current pose.
+func _unit_anchor(u) -> Vector2:
+	var t := ArtStyle.tex("units", u.id)
+	if t == null:
+		return _tp(u.pos) + Vector2(0, -26)
+	return motion.unit_anchor(u, _unit_feet(u), ArtStyle.screen_size(t), _facing_left(u, u.face), _time)
+
+
+## Draws a posed sprite with a ground shadow that shrinks as the body leaves the ground.
+## Returns the y of the top of the sprite.
+func _draw_puppet(t: Texture2D, feet: Vector2, size: Vector2, flip: bool, pose: Dictionary, shadow_w: float) -> float:
+	var off: Vector2 = pose["offset"]
+	var lift := clampf(-off.y / 30.0, 0.0, 1.0)
+	var a: float = pose["alpha"]
+	var shadow := Vector2(shadow_w, shadow_w * 0.3) * (1.0 - 0.35 * lift)
+	Draw.ellipse(self, Vector2(feet.x + off.x, feet.y), shadow, Color(0, 0, 0, 0.42 * a * (1.0 - 0.5 * lift)))
+	Puppet.draw(self, t, feet, size, flip, pose)
+	return feet.y + off.y - size.y * float(pose["sy"])
+
+
 func _draw_unit(u) -> void:
 	var p := _tp(u.pos)
-	if u.lunge_t > 0.0:
-		p += u.face * 10.0 * (u.lunge_t / 0.15)
-	var k: float = u.spawn_t / 0.3
+	var t := ArtStyle.tex("units", u.id)
+	var pose := motion.unit_pose(u, _time)
 	var top: float
-	if ArtStyle.tex("units", u.id) != null:
-		var mod := Color(1.7, 1.7, 1.7) if u.flash_t > 0.0 else Color(1, 1, 1, 1.0 - k)
-		top = _draw_unit_body(p, u.id, 1.0 + 0.25 * k, 1.0, _facing_left(u, u.face), mod)
+	if t != null:
+		var size := ArtStyle.screen_size(t)
+		var flip := _facing_left(u, u.face)
+		top = _draw_puppet(t, _unit_feet(u), size, flip, pose, 26.0)
+		var glow := motion.unit_glow(u)
+		if glow > 0.0:
+			# The staff orb or lantern brightens while the spell gathers.
+			var at := motion.unit_anchor(u, _unit_feet(u), size, flip, _time)
+			var c := Color(u.def["color"]).lightened(0.4)
+			for i in 3:
+				draw_circle(at, (6.0 + i * 6.0) * (0.6 + 0.4 * glow), Color(c, 0.22 * glow / (i + 1)), true, -1.0, true)
+			draw_circle(at, 3.5 * glow, Color(1, 1, 1, 0.8 * glow), true, -1.0, true)
 	else:
-		var pop: float = 1.0 + 0.7 * k
-		top = _draw_unit_body(p, u.id, pop, 1.0)
-		if u.flash_t > 0.0:
-			draw_circle(p, 25.0 * pop, Color(1, 1, 1, 0.55), true, -1.0, true)
+		top = _draw_glyph_body(p + pose["offset"], u.id, 1.0, pose["alpha"])
+		if pose["flash"] > 0.0:
+			draw_circle(p + pose["offset"], 25.0, Color(1, 1, 1, 0.55), true, -1.0, true)
 	var ratio: float = u.hp / u.max_hp
 	Draw.bar(self, p + Vector2(-26, 30), 52, 6, ratio, Draw.hp_color(ratio))
 	var cap: int = u.block_capacity()
@@ -529,16 +637,20 @@ func _draw_unit(u) -> void:
 			draw_circle(pip, 3.5, Color(1, 1, 1, 0.5), false, 1.5, true)
 
 
-## Draws a unit standing on `p` and returns the y of the top of its body.
-func _draw_unit_body(p: Vector2, id: String, pop: float, alpha: float, flip := false, mod := Color.WHITE) -> float:
-	var d: Dictionary = GameData.UNITS[id]
+## The placement preview: the unit idling, half transparent, on the hovered cell.
+func _draw_preview(p: Vector2, id: String) -> void:
 	var t := ArtStyle.tex("units", id)
-	if t != null:
-		var s := ArtStyle.screen_size(t) * pop
-		var feet := p + Vector2(0, UNIT_FEET)
-		Draw.ellipse(self, feet, Vector2(26, 8), Color(0, 0, 0, 0.45 * alpha))
-		Draw.sprite(self, t, feet, s, flip, Color(mod, mod.a * alpha))
-		return feet.y - s.y
+	if t == null:
+		_draw_glyph_body(p, id, 1.0, 0.6)
+		return
+	var pose := motion.preview_pose(id, _time)
+	pose["alpha"] = 0.6
+	_draw_puppet(t, p + Vector2(0, UNIT_FEET), ArtStyle.screen_size(t), false, pose, 26.0)
+
+
+## Grey-box unit: a coloured disc with the unit's glyph. Returns the y of its top.
+func _draw_glyph_body(p: Vector2, id: String, pop: float, alpha: float) -> float:
+	var d: Dictionary = GameData.UNITS[id]
 	var col := Color(d["color"])
 	var r := 25.0 * pop
 	Draw.ellipse(self, p + Vector2(0, 22), Vector2(22, 7), Color(0, 0, 0, 0.35 * alpha))
@@ -550,24 +662,37 @@ func _draw_unit_body(p: Vector2, id: String, pop: float, alpha: float, flip := f
 
 
 func _draw_enemy(e) -> void:
-	var col := Color(e.def["color"])
-	var p := _tp(e.pos + e.jitter)
-	var r: float = float(e.def["size"]) * TILE
-	if e.lunge_t > 0.0:
-		p += e.face * 9.0 * (e.lunge_t / 0.15)
-	elif e.blocker == null:
-		p.y -= absf(sin(_time * 9.0 + e.uid)) * 3.0
-	Draw.ellipse(self, _tp(e.pos + e.jitter) + Vector2(0, r * 0.8), Vector2(r * 0.9, r * 0.3), Color(0, 0, 0, 0.35))
+	var pose := motion.enemy_pose(e, _time)
 	var t := ArtStyle.tex("enemies", e.type)
-	if t != null:
-		var s := ArtStyle.screen_size(t)
-		var feet := p + Vector2(0, r * 0.8)
-		var mod := Color(1.8, 1.8, 1.8) if e.flash_t > 0.0 else Color.WHITE
-		Draw.sprite(self, t, feet, s, _facing_left(e, e.face), mod)
-		if e.hp < e.max_hp:
-			var ratio: float = e.hp / e.max_hp
-			Draw.bar(self, Vector2(p.x - 22.0, feet.y - s.y - 8.0), 44.0, 4, ratio, Color("ef5b5b"))
+	if t == null:
+		_draw_enemy_greybox(e, pose)
 		return
+	var r: float = float(e.def["size"]) * TILE
+	var feet := _enemy_feet(e)
+	var top := _draw_puppet(t, feet, ArtStyle.screen_size(t), _facing_left(e, e.face), pose, r * 0.9)
+	if e.hp < e.max_hp:
+		var ratio: float = e.hp / e.max_hp
+		Draw.bar(self, Vector2(feet.x - 22.0, top - 8.0), 44.0, 4, ratio, Color("ef5b5b"))
+
+
+func _draw_ghost(g: Dictionary) -> void:
+	var o = g["obj"]
+	var pose := motion.ghost_pose(g, _time)
+	if g["enemy"]:
+		var t := ArtStyle.tex("enemies", o.type)
+		if t != null:
+			_draw_puppet(t, _enemy_feet(o), ArtStyle.screen_size(t), _facing_left(o, o.face), pose, float(o.def["size"]) * TILE * 0.9)
+		return
+	var tu := ArtStyle.tex("units", o.id)
+	if tu != null:
+		_draw_puppet(tu, _unit_feet(o), ArtStyle.screen_size(tu), _facing_left(o, o.face), pose, 26.0)
+
+
+func _draw_enemy_greybox(e, pose: Dictionary) -> void:
+	var col := Color(e.def["color"])
+	var r: float = float(e.def["size"]) * TILE
+	var p: Vector2 = _tp(e.pos + e.jitter) + pose["offset"]
+	Draw.ellipse(self, _tp(e.pos + e.jitter) + Vector2(0, r * 0.8), Vector2(r * 0.9, r * 0.3), Color(0, 0, 0, 0.35))
 	match e.def["shape"]:
 		"hound":
 			Draw.ellipse(self, p, Vector2(r * 1.25, r * 0.85), col.darkened(0.4))
@@ -588,7 +713,7 @@ func _draw_enemy(e) -> void:
 		var eye: Vector2 = eye_base + side * s
 		draw_circle(eye, r * 0.17, Color("f4f0ff"), true, -1.0, true)
 		draw_circle(eye + e.face * r * 0.06, r * 0.08, Color("1a1024"), true, -1.0, true)
-	if e.flash_t > 0.0:
+	if pose["flash"] > 0.0:
 		draw_circle(p, r + 2.0, Color(1, 1, 1, 0.6), true, -1.0, true)
 	if e.hp < e.max_hp:
 		var ratio: float = e.hp / e.max_hp
@@ -597,8 +722,10 @@ func _draw_enemy(e) -> void:
 
 func _draw_fx() -> void:
 	for f in _fx:
+		if f["t"] < 0.0:
+			continue  # still waiting to start
 		var k: float = f["t"] / f["d"]
-		var c: Color = f["c"]
+		var c: Color = f.get("c", Color.WHITE)
 		match f["k"]:
 			"ring":
 				draw_arc(f["p"], lerpf(f["r0"], f["r1"], k), 0.0, TAU, 32, Color(c, 1.0 - k), 3.0, true)
@@ -631,6 +758,14 @@ func _draw_fx() -> void:
 				draw_arc(f["p"], r - 7.0, ang - 0.9, ang + 0.9, 10, Color(1, 1, 1, 0.8 * (1.0 - k)), 2.0, true)
 			"spark":
 				draw_circle(f["p"] + f["v"] * f["t"], 4.0 * (1.0 - k), c, true, -1.0, true)
+			"puff":
+				var at: Vector2 = f["p"] + f["v"] * f["t"] * (1.0 - 0.5 * k)
+				draw_circle(at, f["r"] * (0.6 + 0.9 * k), Color(c, c.a * (1.0 - k) * (1.0 - k)), true, -1.0, true)
+			"impact":
+				# A short white star where the blow lands.
+				for i in 4:
+					var dir := Vector2.from_angle(f["ang"] + i * TAU / 4.0)
+					draw_line(f["p"] + dir * (4.0 + 10.0 * k), f["p"] + dir * (9.0 + 16.0 * k), Color(1, 1, 0.92, 1.0 - k), 3.0 * (1.0 - k) + 1.0, true)
 
 
 func _draw_selection() -> void:
