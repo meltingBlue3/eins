@@ -3,7 +3,7 @@
   python tools/art/frame_sheet.py sheet <clip_dir> <out.png> --box x0 y0 x1 y1 [--step N] [--cols C]
       contact sheet of every Nth frame, cropped to the box
   python tools/art/frame_sheet.py gif <clip_dir> <out.gif> --box x0 y0 x1 y1 [--scale S] [--fps F]
-      animated GIF of the cropped frames
+      animated GIF of the cropped frames (--colors N to shrink the file)
 """
 import argparse
 import glob
@@ -38,7 +38,7 @@ def gif(args):
     x0, y0, x1, y1 = args.box
     size = (int((x1 - x0) * args.scale), int((y1 - y0) * args.scale))
     ims = [Image.open(f).convert("RGB").crop((x0, y0, x1, y1)).resize(size, Image.LANCZOS) for f in fs]
-    pal = [im.quantize(colors=255, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE) for im in ims]
+    pal = [im.quantize(colors=args.colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE) for im in ims]
     pal[0].save(args.out, save_all=True, append_images=pal[1:], duration=int(1000 / args.fps * args.step), loop=0, optimize=True)
     print(args.out, size, len(ims), "frames", os.path.getsize(args.out) // 1024, "KB")
 
@@ -53,5 +53,6 @@ if __name__ == "__main__":
     ap.add_argument("--cols", type=int, default=6)
     ap.add_argument("--scale", type=float, default=1.0)
     ap.add_argument("--fps", type=float, default=30.0)
+    ap.add_argument("--colors", type=int, default=255)
     a = ap.parse_args()
     sheet(a) if a.mode == "sheet" else gif(a)

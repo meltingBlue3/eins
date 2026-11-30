@@ -73,3 +73,22 @@
 以后要做真正的逐帧动画，有两条路：
 - 在 Magpie 里接一个视频模型，从立绘生成动作视频，再切成帧。
 - 把立绘拆成头、身体、手臂、武器几个部件，用 Godot 自带的 Skeleton2D 做骨骼动画。这条路不需要付费工具，但要重新出分层的原图。
+
+## 骨骼动画（v0.4.1 起）
+
+业内做法：拆层立绘加骨骼动画，原理和 Spine 相同。我们用自己的轻量播放器 `scripts/anim/rig.gd`，因为战斗画面是按前后顺序统一绘制的，用 Godot 的节点式骨骼不好插进去。
+
+1. **出部件图**：把这个角色原来的立绘作为参考图，用 Magpie 让它把角色拆成部件，平铺在一张图上。
+   - 尺寸 1536×1024，透明背景，存到 `art_src/raw/<画风>/rigs/<角色>_parts.png`。
+   - 提示词的关键句（剑士那张一次就成了，可以照抄）：
+     - 「Character parts sheet for 2D cut-out skeletal animation」
+     - 「Draw every body part as its own separate, complete piece … No piece may touch or overlap another」
+     - 「Ends of limbs that will be hidden under other pieces must still be fully painted」
+     - 「Every piece upright and unrotated」
+   - 再逐条列出部件：头（不含脖子）、身体（不含头和手臂）、下摆、飘带类、近侧大臂、近侧小臂和手、远侧整条手臂、两条腿、武器（竖直朝上）。
+2. **量关节点**：把部件图加上坐标网格看，记下每个部件的关节点，比如头的脖子处、手臂的肩膀和手肘、武器的握把。
+3. **写骨骼源文件** `art_src/rigs/<角色>.json`：写清楚部件框、关节点、每根骨骼挂在父部件的哪一点、绘制顺序、射击点、刀光，以及动作片段。
+   - 动作片段：待机 idle，前摇 windup（按 0–1 进度播放），出手 strike（第 0 秒就是命中那一刻），受击 hurt，落地 land，倒下 down。
+   - 关键帧都是相对静止姿势的偏移量，所以可以叠加。
+4. **生成**：`python tools/art/rig_build.py <角色>`。部件会缩到游戏尺寸，并加上和立绘一样的墨线；暖色外描边在游戏里沿整个人的轮廓画。
+5. **检查**：`godot_console --path . -- --poses=<目录>` 输出 rig.png，里面有原立绘、静止、待机、前摇、出手、受击、倒下的对比；再用 `--clip` 录一段实战。

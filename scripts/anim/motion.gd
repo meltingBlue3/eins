@@ -13,7 +13,7 @@ const Puppet = preload("res://scripts/anim/puppet.gd")
 ## How each unit fights. `windup` (sim seconds) is read off the sim's attack timer.
 ## `anchor` is where shots leave the art (unflipped, 0..1, v = 1 at the feet).
 const UNIT_STYLE := {
-	"blade": {"act": "slash", "windup": 0.18, "anchor": Vector2(0.92, 0.66), "breath": 1.0, "wave": 1.0},
+	"blade": {"act": "slash", "windup": 0.32, "anchor": Vector2(0.92, 0.66), "breath": 1.0, "wave": 1.0},
 	"warden": {"act": "bash", "windup": 0.24, "anchor": Vector2(0.80, 0.45), "breath": 0.7, "wave": 0.6},
 	"archer": {"act": "draw", "windup": 0.30, "anchor": Vector2(0.86, 0.38), "breath": 1.0, "wave": 1.3},
 	"caster": {"act": "cast", "windup": 0.42, "anchor": Vector2(0.86, 0.09), "breath": 1.0, "wave": 1.8},
@@ -27,6 +27,7 @@ const ENEMY_STYLE := {
 }
 
 const STRIKE := 0.30
+const RIG_STRIKE := 0.45  # rig strike clips run longer: follow-through, then settle
 const HURT := 0.22
 const HIT := 0.18
 const DROP := 0.16
@@ -106,6 +107,58 @@ func unit_pose(u, rt: float) -> Dictionary:
 	_hurt(p, clock - s["hurt"], u.face)
 	_drop_in(p, clock - s["born"])
 	return p
+
+
+## For a unit with a skeletal rig: the clips to play as [clip, time, weight] layers, plus the
+## whole-body pose `g` (lunge, knock-back, drop-in, flashes). The clips replace the
+## procedural lean and squash; `windup` is sampled by progress 0..1, the rest by seconds.
+func unit_rig(u, rt: float) -> Dictionary:
+	var s := _state(u)
+	var st: Dictionary = UNIT_STYLE.get(u.id, UNIT_STYLE["blade"])
+	var g := Puppet.rest()
+	var layers := []
+	var idle_w := 1.0
+	var wind: float = st["windup"]
+	if u.atk_timer > 0.0 and u.atk_timer < wind and clock - s["atk"] < float(u.def["interval"]) + 0.5:
+		var k: float = 1.0 - u.atk_timer / wind
+		layers.append(["windup", k, 1.0])
+		idle_w = 1.0 - _smooth(k * 3.0)
+		g["offset"] -= u.face * 4.0 * _smooth(k)
+	var t_atk: float = clock - s["atk"]
+	if t_atk < RIG_STRIKE:
+		layers.append(["strike", t_atk, 1.0])
+		idle_w = minf(idle_w, _smooth(t_atk / RIG_STRIKE))
+		if t_atk < STRIKE:
+			g["offset"] += u.face * 14.0 * _snap(t_atk / STRIKE)
+	layers.push_front(["idle", rt + s["phase"], idle_w])
+	var t_hurt: float = clock - s["hurt"]
+	if t_hurt >= 0.0 and t_hurt < HURT:
+		layers.append(["hurt", t_hurt, 1.0])
+		var kh := 1.0 - t_hurt / HURT
+		g["offset"] -= u.face * 4.0 * kh
+		if t_hurt < 0.08:
+			g["flash"] = 0.22
+			g["flash_c"] = Color(1.0, 0.4, 0.35)
+	var born: float = clock - s["born"]
+	_drop_in(g, born)
+	if born >= DROP and born < DROP + LAND:
+		layers.append(["land", born - DROP, 1.0])
+	return {"g": g, "layers": layers}
+
+
+func preview_rig(rt: float) -> Dictionary:
+	return {"g": Puppet.rest(), "layers": [["idle", rt, 1.0]]}
+
+
+## A rigged unit's exit: the whole-body ghost pose plus a clip (crumpling when it falls).
+func ghost_rig(g: Dictionary, rt: float) -> Dictionary:
+	var gp := ghost_pose(g, rt)
+	var t: float = clock - g["t0"]
+	if g["mode"] == "fall":
+		gp["tilt"] *= 0.4
+		gp["sy"] = lerpf(1.0, gp["sy"], 0.3)
+		return {"g": gp, "layers": [["down", maxf(t, 0.0), 1.0]]}
+	return {"g": gp, "layers": [["idle", rt, 1.0]]}
 
 
 ## Idle pose for something that isn't on the field yet (the placement preview).

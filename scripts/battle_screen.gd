@@ -14,6 +14,7 @@ const ArtStyle = preload("res://scripts/art_style.gd")
 const Settings = preload("res://scripts/settings.gd")
 const Puppet = preload("res://scripts/anim/puppet.gd")
 const Motion = preload("res://scripts/anim/motion.gd")
+const Rig = preload("res://scripts/anim/rig.gd")
 
 const TILE := 80.0
 const HIGH_LIP := 14.0  # visible front wall of a high-ground tile
@@ -68,6 +69,7 @@ func _exit_tree() -> void:
 	motion.ghosts.clear()
 	sim.dispose()
 	Puppet.clear_cache()
+	Rig.clear_cache()
 
 
 func enable_autoplay(plan: Array) -> void:
@@ -317,6 +319,13 @@ func _fx_attack(ev: Dictionary) -> float:
 	var b := _enemy_center(e)
 	match ev["kind"]:
 		"melee":
+			var rig = Rig.find(u.id)
+			if rig != null and rig.swing != null:
+				var rp := motion.unit_rig(u, _time)
+				var flip := _facing_left(u, u.face)
+				var center: Vector2 = rig.bone_point(_unit_feet(u), flip, rig.sample(rp["layers"]), rp["g"], rig.swing["bone"])
+				_fx.append({"k": "swing", "p": center + u.face * 6.0, "r": rig.swing["radius"], "a0": rig.swing["from"], "a1": rig.swing["to"],
+					"f": -1.0 if flip else 1.0, "t": 0.0, "d": 0.16, "c": Color(u.def["color"]).lightened(0.5)})
 			var ang := (b - _tp(u.pos)).angle()
 			_fx.append({"k": "slash", "p": b, "ang": ang, "t": -0.03, "d": 0.2, "c": Color(u.def["color"]).lightened(0.35)})
 			return 0.04
@@ -587,6 +596,10 @@ func _enemy_center(e) -> Vector2:
 
 ## Where a unit's shot or heal leaves from: the bow, staff or lantern under its current pose.
 func _unit_anchor(u) -> Vector2:
+	var rig = Rig.find(u.id)
+	if rig != null:
+		var rp := motion.unit_rig(u, _time)
+		return rig.anchor_point(_unit_feet(u), _facing_left(u, u.face), rig.sample(rp["layers"]), rp["g"])
 	var t := ArtStyle.tex("units", u.id)
 	if t == null:
 		return _tp(u.pos) + Vector2(0, -26)
@@ -605,12 +618,26 @@ func _draw_puppet(t: Texture2D, feet: Vector2, size: Vector2, flip: bool, pose: 
 	return feet.y + off.y - size.y * float(pose["sy"])
 
 
+## Draws a skeletal rig (see Rig) with the same ground shadow. Returns the y of its top.
+func _draw_rig(rig, feet: Vector2, flip: bool, rp: Dictionary) -> float:
+	var g: Dictionary = rp["g"]
+	var off: Vector2 = g["offset"]
+	var lift := clampf(-off.y / 30.0, 0.0, 1.0)
+	var shadow := Vector2(26.0, 7.8) * (1.0 - 0.35 * lift)
+	Draw.ellipse(self, Vector2(feet.x + off.x, feet.y), shadow, Color(0, 0, 0, 0.42 * float(g["alpha"]) * (1.0 - 0.5 * lift)))
+	rig.draw(self, feet, flip, rig.sample(rp["layers"]), g)
+	return feet.y + off.y - rig.height * float(g["sy"])
+
+
 func _draw_unit(u) -> void:
 	var p := _tp(u.pos)
 	var t := ArtStyle.tex("units", u.id)
 	var pose := motion.unit_pose(u, _time)
+	var rig = Rig.find(u.id)
 	var top: float
-	if t != null:
+	if rig != null:
+		top = _draw_rig(rig, _unit_feet(u), _facing_left(u, u.face), motion.unit_rig(u, _time))
+	elif t != null:
 		var size := ArtStyle.screen_size(t)
 		var flip := _facing_left(u, u.face)
 		top = _draw_puppet(t, _unit_feet(u), size, flip, pose, 26.0)
@@ -639,6 +666,12 @@ func _draw_unit(u) -> void:
 
 ## The placement preview: the unit idling, half transparent, on the hovered cell.
 func _draw_preview(p: Vector2, id: String) -> void:
+	var rig = Rig.find(id)
+	if rig != null:
+		var rp := motion.preview_rig(_time)
+		rp["g"]["alpha"] = 0.6
+		_draw_rig(rig, p + Vector2(0, UNIT_FEET), false, rp)
+		return
 	var t := ArtStyle.tex("units", id)
 	if t == null:
 		_draw_glyph_body(p, id, 1.0, 0.6)
@@ -682,6 +715,10 @@ func _draw_ghost(g: Dictionary) -> void:
 		var t := ArtStyle.tex("enemies", o.type)
 		if t != null:
 			_draw_puppet(t, _enemy_feet(o), ArtStyle.screen_size(t), _facing_left(o, o.face), pose, float(o.def["size"]) * TILE * 0.9)
+		return
+	var rig = Rig.find(o.id)
+	if rig != null:
+		_draw_rig(rig, _unit_feet(o), _facing_left(o, o.face), motion.ghost_rig(g, _time))
 		return
 	var tu := ArtStyle.tex("units", o.id)
 	if tu != null:
@@ -761,6 +798,20 @@ func _draw_fx() -> void:
 			"puff":
 				var at: Vector2 = f["p"] + f["v"] * f["t"] * (1.0 - 0.5 * k)
 				draw_circle(at, f["r"] * (0.6 + 0.9 * k), Color(c, c.a * (1.0 - k) * (1.0 - k)), true, -1.0, true)
+			"swing":
+				# The blade's path: a crescent that is thick and bright at the leading edge.
+				var pts := PackedVector2Array()
+				var n := 14
+				var lead := 1.0 - k * 0.35
+				for i in n + 1:
+					var th := deg_to_rad(lerpf(f["a0"], f["a1"], float(i) / n * lead))
+					pts.append(f["p"] + Vector2(sin(th) * f["f"], -cos(th)) * f["r"])
+				for i in n:
+					var w := (float(i) / n) * 7.0 * (1.0 - k) + 0.5
+					draw_line(pts[i], pts[i + 1], Color(Draw.INK, 0.35 * (1.0 - k)), w + 3.0, true)
+				for i in n:
+					var w := (float(i) / n) * 6.0 * (1.0 - k) + 0.5
+					draw_line(pts[i], pts[i + 1], Color(c.lerp(Color.WHITE, float(i) / n), (0.3 + 0.7 * float(i) / n) * (1.0 - k)), w, true)
 			"impact":
 				# A short white star where the blow lands.
 				for i in 4:
