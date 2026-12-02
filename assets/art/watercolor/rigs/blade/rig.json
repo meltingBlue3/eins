@@ -165,6 +165,7 @@
   "from": 195,
   "to": 35
  },
+ "rim": null,
  "clips": {
   "idle": {
    "len": 2.4,

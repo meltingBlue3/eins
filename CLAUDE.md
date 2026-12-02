@@ -32,7 +32,7 @@
 - `scripts/battle_screen.gd` — 画面、输入、特效、HUD。只读取 sim 状态、消费 `sim.events`。
 - `scripts/ui/` — 卡牌和绘制工具。`scripts/main.gd` — 画面切换和自动截图。
 - `scripts/anim/` — 角色动画：`puppet.gd` 把单张立绘画成可弯折的网格，`motion.gd` 把战斗状态和事件变成每帧姿势（待机、走路、前摇、出手、受击、登场、退场），`rig.gd` 是拆层骨骼动画（有骨骼的角色优先用它），`pose_gallery.gd` 是调动作用的关键帧总览。只读 sim，不改规则。
-- `art_src/rigs/<角色>.json` — 骨骼动画的源文件：部件框、关节点、骨骼、动作片段（都按部件图的像素写）。用 `tools/art/rig_build.py` 生成 `assets/art/<画风>/rigs/<角色>/`。
+- `art_src/rigs/<角色>.json` — 骨骼动画的源文件：部件框、关节点、骨骼、动作片段（都按部件图的像素写）。用 `tools/art/rig_build.py` 生成 `assets/art/<画风>/rigs/<角色>/`。五名守灯人和雾甲都有骨骼；雾团、雾犬还用网格弯折。流程见 `docs/art/pipeline.md` 的「骨骼动画」。
 - `scripts/art_style.gd` — 画风注册表；没有贴图就退回灰盒画法。美术流程见 `docs/art/pipeline.md`。
 - `scripts/ui/battle_hud.gd` — 战斗 HUD 全部在这里：顶栏、卡片、提示卡、角色信息卡、暂停菜单、结算。它只读取 BattleScreen 的状态，玩家操作通过信号传回 BattleScreen。
 - `scripts/ui/ui_kit.gd` — UI 素材套件（九宫格按钮 / 面板 / 彩带、图标、logo）和 `modal()` 弹窗。新界面一律用它，不要再手画方块按钮。`scripts/settings.gd` — 设置存档。
@@ -45,10 +45,12 @@
 godot --headless --path . -s res://tests/test_battle.gd          # 规则与平衡测试
 godot --headless --path . -s res://tools/balance_report.gd       # 示例打法的事件时间线（调数值用）
 godot --path . -- --autoshot=<目录>                               # 自动打一局并截图（每套画风各一张），做视觉自检
-godot --path . -- --poses=<目录>                                  # 全部角色、雾兽的动画关键帧总览
+godot --path . -- --poses=<目录>                                  # 动画关键帧总览：每个骨骼角色一张对比图和一张特写，再加全员总览
 godot --path . --fixed-fps 30 -- --clip=<目录> --clip-at=40 --clip-len=3   # 录下一段战斗的每一帧
 python tools/art/frame_sheet.py gif <帧目录> <输出.gif> --box x0 y0 x1 y1  # 帧 → 动图（sheet 模式出总览图）
-python tools/art/rig_build.py <角色>                               # 部件图 + 骨骼源文件 → 游戏里的骨骼动画
+python tools/art/rig_build.py <角色>                               # 部件图 + 骨骼源文件 → 游戏里的骨骼动画（新图要先 --import）
+python tools/art/rig_fit.py <角色> --place 骨骼=x,y,角度              # 把骨骼关节放到参考图像素上；--bones a,b 自动对位
+python tools/art/rig_preview.py <角色> <输出.png> --only red          # 原立绘（红）和骨骼静止（青）叠图 + 重合度
 python tools/art/process_style.py <画风>                          # 把 art_src/raw 原图切成游戏贴图
 python tools/art/compare_styles.py <截图目录> docs/acceptance/v<版本>  # 出画风对比图
 ```

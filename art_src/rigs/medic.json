@@ -1,0 +1,108 @@
+{
+ "sheet": "medic_parts.png",
+ "scale": 0.135,
+ "scales": {
+  "skirt": 1.17,
+  "torso": 1.05,
+  "satchel": 1.15,
+  "lantern": 1.03,
+  "arm_far": 0.7,
+  "fore_far": 0.92,
+  "leg_back": 0.96,
+  "leg_front": 1.04,
+  "head": 1.04,
+  "arm_near": 1.08
+ },
+ "parts": {
+  "head": [20, 44, 502, 465],
+  "torso": [535, 119, 767, 397],
+  "skirt": [786, 52, 1262, 479],
+  "arm_near": [45, 539, 214, 964],
+  "satchel": [249, 650, 528, 960],
+  "arm_far": [576, 618, 703, 870],
+  "fore_far": [738, 726, 951, 881],
+  "lantern": [994, 672, 1129, 932],
+  "leg_back": [1192, 535, 1309, 980],
+  "leg_front": [1369, 535, 1506, 979]
+ },
+ "erase": {"arm_near": [[72, 938, 26, 34], [192, 938, 24, 34]]},
+ "bones": [
+  {"name": "leg_back", "part": "leg_back", "pivot": [1250, 555], "at": [-109, -470], "r": 0.0},
+  {"name": "leg_front", "part": "leg_front", "pivot": [1425, 555], "at": [60, -478], "r": 0.0},
+  {"name": "hips", "part": "skirt", "pivot": [1010, 80], "at": [12, -632], "r": 0.0},
+  {"name": "torso", "parent": "hips", "part": "torso", "pivot": [650, 385], "at": [1026, -2], "r": 4.0},
+  {"name": "head", "parent": "torso", "part": "head", "pivot": [320, 420], "at": [665, 168], "r": -4.0},
+  {"name": "arm_near", "parent": "torso", "part": "arm_near", "pivot": [150, 560], "at": [523, 259], "r": 6.0},
+  {"name": "satchel", "parent": "arm_near", "part": "satchel", "pivot": [395, 722], "at": [154, 859], "r": 2.0},
+  {"name": "arm_far", "parent": "torso", "part": "arm_far", "pivot": [640, 640], "at": [742, 246], "r": -44.0},
+  {"name": "fore_far", "parent": "arm_far", "part": "fore_far", "pivot": [765, 800], "at": [580, 769], "r": 40.0},
+  {"name": "lantern", "parent": "fore_far", "part": "lantern", "pivot": [1060, 680], "at": [877, 811], "r": -0.0}
+ ],
+ "order": ["arm_far", "fore_far", "leg_back", "leg_front", "torso", "hips", "lantern", "head", "satchel", "arm_near"],
+ "anchor": {"bone": "lantern", "at": [1060, 840]},
+ "clips": {
+  "idle": {
+   "len": 2.4,
+   "loop": true,
+   "keys": {
+    "hips": {"pos": [[0, 0, 0], [1.2, 0, 0.6], [2.4, 0, 0]]},
+    "torso": {"rot": [[0, 0], [1.2, 1.0], [2.4, 0]]},
+    "head": {"rot": [[0, 0], [1.3, -1.5], [2.4, 0]]},
+    "lantern": {"rot": [[0, 0], [0.8, 4], [1.6, -3], [2.4, 0]]},
+    "satchel": {"rot": [[0, 0], [1.2, 2], [2.4, 0]]},
+    "arm_far": {"rot": [[0, 0], [1.2, -1.5], [2.4, 0]]}
+   }
+  },
+  "windup": {
+   "len": 1.0,
+   "keys": {
+    "arm_far": {"rot": [[0, 0], [1, -25]]},
+    "fore_far": {"rot": [[0, 0], [1, -20]]},
+    "lantern": {"rot": [[0, 0], [0.6, 6], [1, 8]]},
+    "torso": {"rot": [[0, 0], [1, -4]]},
+    "head": {"rot": [[0, 0], [1, -3]]}
+   }
+  },
+  "strike": {
+   "len": 0.45,
+   "keys": {
+    "arm_far": {"rot": [[0, -30], [0.08, -34], [0.45, 0]]},
+    "fore_far": {"rot": [[0, -22], [0.45, 0]]},
+    "lantern": {"rot": [[0, -10], [0.1, -14], [0.3, 4], [0.45, 0]]},
+    "torso": {"rot": [[0, 3], [0.45, 0]]},
+    "head": {"rot": [[0, -2], [0.45, 0]]},
+    "satchel": {"rot": [[0, -3], [0.2, 3], [0.45, 0]]}
+   }
+  },
+  "hurt": {
+   "len": 0.22,
+   "keys": {
+    "torso": {"rot": [[0, -8], [0.22, 0]]},
+    "head": {"rot": [[0, -7], [0.22, 0]]},
+    "lantern": {"rot": [[0, 10], [0.22, 0]]},
+    "satchel": {"rot": [[0, 6], [0.22, 0]]}
+   }
+  },
+  "land": {
+   "len": 0.32,
+   "keys": {
+    "hips": {"pos": [[0, 0, 4], [0.14, 0, -0.8], [0.32, 0, 0]]},
+    "torso": {"rot": [[0, 5], [0.14, -2], [0.32, 0]]},
+    "head": {"rot": [[0, 4], [0.16, -2], [0.32, 0]]},
+    "lantern": {"rot": [[0, -10], [0.16, 5], [0.32, 0]]},
+    "satchel": {"rot": [[0, -8], [0.16, 4], [0.32, 0]]}
+   }
+  },
+  "down": {
+   "len": 0.9,
+   "keys": {
+    "hips": {"pos": [[0, 0, 0], [0.25, -2, 1], [0.6, 0, 8], [0.9, 0, 9]]},
+    "torso": {"rot": [[0, 0], [0.25, -12], [0.6, 18], [0.9, 20]]},
+    "head": {"rot": [[0, 0], [0.25, -8], [0.6, 14], [0.9, 16]]},
+    "arm_far": {"rot": [[0, 0], [0.6, 30], [0.9, 35]]},
+    "lantern": {"rot": [[0, 0], [0.3, 15], [0.6, -10], [0.9, 0]]},
+    "satchel": {"rot": [[0, 0], [0.6, 15], [0.9, 18]]}
+   }
+  }
+ }
+}

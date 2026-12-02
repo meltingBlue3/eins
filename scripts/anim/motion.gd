@@ -12,12 +12,14 @@ const Puppet = preload("res://scripts/anim/puppet.gd")
 
 ## How each unit fights. `windup` (sim seconds) is read off the sim's attack timer.
 ## `anchor` is where shots leave the art (unflipped, 0..1, v = 1 at the feet).
+## For rigged units, `pull` and `lunge` (px) move the whole body back during the wind-up and
+## forward on the strike: a step into a melee hit, a small recoil when a bow is loosed.
 const UNIT_STYLE := {
-	"blade": {"act": "slash", "windup": 0.32, "anchor": Vector2(0.92, 0.66), "breath": 1.0, "wave": 1.0},
-	"warden": {"act": "bash", "windup": 0.24, "anchor": Vector2(0.80, 0.45), "breath": 0.7, "wave": 0.6},
-	"archer": {"act": "draw", "windup": 0.30, "anchor": Vector2(0.86, 0.38), "breath": 1.0, "wave": 1.3},
-	"caster": {"act": "cast", "windup": 0.42, "anchor": Vector2(0.86, 0.09), "breath": 1.0, "wave": 1.8},
-	"medic": {"act": "heal", "windup": 0.34, "anchor": Vector2(0.87, 0.62), "breath": 1.0, "wave": 1.2},
+	"blade": {"act": "slash", "windup": 0.32, "anchor": Vector2(0.92, 0.66), "breath": 1.0, "wave": 1.0, "pull": 4.0, "lunge": 14.0},
+	"warden": {"act": "bash", "windup": 0.24, "anchor": Vector2(0.80, 0.45), "breath": 0.7, "wave": 0.6, "pull": 3.0, "lunge": 10.0},
+	"archer": {"act": "draw", "windup": 0.30, "anchor": Vector2(0.86, 0.38), "breath": 1.0, "wave": 1.3, "pull": 1.0, "lunge": -3.0},
+	"caster": {"act": "cast", "windup": 0.42, "anchor": Vector2(0.86, 0.09), "breath": 1.0, "wave": 1.8, "pull": 0.0, "lunge": 4.0},
+	"medic": {"act": "heal", "windup": 0.34, "anchor": Vector2(0.87, 0.62), "breath": 1.0, "wave": 1.2, "pull": 0.0, "lunge": 2.0},
 }
 ## How each enemy moves. `stride` is tiles travelled per hop / bound / step.
 const ENEMY_STYLE := {
@@ -123,13 +125,13 @@ func unit_rig(u, rt: float) -> Dictionary:
 		var k: float = 1.0 - u.atk_timer / wind
 		layers.append(["windup", k, 1.0])
 		idle_w = 1.0 - _smooth(k * 3.0)
-		g["offset"] -= u.face * 4.0 * _smooth(k)
+		g["offset"] -= u.face * float(st["pull"]) * _smooth(k)
 	var t_atk: float = clock - s["atk"]
 	if t_atk < RIG_STRIKE:
 		layers.append(["strike", t_atk, 1.0])
 		idle_w = minf(idle_w, _smooth(t_atk / RIG_STRIKE))
 		if t_atk < STRIKE:
-			g["offset"] += u.face * 14.0 * _snap(t_atk / STRIKE)
+			g["offset"] += u.face * float(st["lunge"]) * _snap(t_atk / STRIKE)
 	layers.push_front(["idle", rt + s["phase"], idle_w])
 	var t_hurt: float = clock - s["hurt"]
 	if t_hurt >= 0.0 and t_hurt < HURT:
@@ -150,14 +152,57 @@ func preview_rig(rt: float) -> Dictionary:
 	return {"g": Puppet.rest(), "layers": [["idle", rt, 1.0]]}
 
 
-## A rigged unit's exit: the whole-body ghost pose plus a clip (crumpling when it falls).
+## For an enemy with a skeletal rig, like unit_rig. On the move it plays "walk" by distance
+## travelled, one clip second per stride, so a foot lands on every whole second: in step with
+## the footfall dust. Held by a blocker it idles, winds up and swings.
+func enemy_rig(e, rt: float) -> Dictionary:
+	var s := _state(e)
+	var st := _enemy_style(e)
+	var g := Puppet.rest()
+	var layers := []
+	if e.blocker == null:
+		layers.append(["walk", s["walk"] / float(st["stride"]), 1.0])
+	else:
+		var idle_w := 1.0
+		var wind: float = st["windup"]
+		if e.atk_timer < wind:
+			var k: float = 1.0 - maxf(e.atk_timer, 0.0) / wind
+			layers.append(["windup", k, 1.0])
+			idle_w = 1.0 - _smooth(k * 3.0)
+			g["offset"] -= e.face * 3.0 * _smooth(k)
+		var t_atk: float = clock - s["atk"]
+		if t_atk < RIG_STRIKE:
+			layers.append(["strike", t_atk, 1.0])
+			idle_w = minf(idle_w, _smooth(t_atk / RIG_STRIKE))
+			if t_atk < STRIKE:
+				g["offset"] += e.face * 10.0 * _snap(t_atk / STRIKE)
+		layers.push_front(["idle", rt + s["phase"], idle_w])
+	var since: float = clock - s["hurt"]
+	if since >= 0.0 and since < HIT:
+		layers.append(["hurt", since, 1.0])
+		g["offset"] -= e.face * 4.0 * (1.0 - since / HIT)
+		if since < 0.07:
+			g["flash"] = 0.5
+			g["flash_c"] = Color.WHITE
+	_spawn_in(g, clock - s["born"])
+	return {"g": g, "layers": layers}
+
+
+## A rigged actor's exit: the whole-body ghost pose plus a clip. A unit crumples as it falls;
+## a fog beast slumps while it pales and boils away.
 func ghost_rig(g: Dictionary, rt: float) -> Dictionary:
 	var gp := ghost_pose(g, rt)
 	var t: float = clock - g["t0"]
-	if g["mode"] == "fall":
-		gp["tilt"] *= 0.4
-		gp["sy"] = lerpf(1.0, gp["sy"], 0.3)
-		return {"g": gp, "layers": [["down", maxf(t, 0.0), 1.0]]}
+	match g["mode"]:
+		"fall":
+			gp["tilt"] *= 0.4
+			gp["sy"] = lerpf(1.0, gp["sy"], 0.3)
+			return {"g": gp, "layers": [["down", maxf(t, 0.0), 1.0]]}
+		"dissolve":
+			# A rig cannot ripple like the mesh, so it stretches less and lets the clip slump it.
+			gp["sy"] = lerpf(1.0, gp["sy"], 0.5)
+			gp["sx"] = lerpf(1.0, gp["sx"], 0.5)
+			return {"g": gp, "layers": [["idle", rt, 1.0], ["down", maxf(t, 0.0), 1.0]]}
 	return {"g": gp, "layers": [["idle", rt, 1.0]]}
 
 

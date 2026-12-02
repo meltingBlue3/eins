@@ -28,9 +28,12 @@ var clips := {}  # name -> {len, loop, tracks: {bone: {rot|pos|scl: [{t, v, e}]}
 var anchor = null  # {bone: int, at: Vector2}
 var swing = null  # {bone: int, radius, from, to}: blade arc for melee hits (degrees from up, facing right)
 var height := 0.0  # rest height above the feet, screen px
+var rim_color := RIM  # outline around the whole figure; enemies use their cold dark ink instead
+var rim_width := RIM_WIDTH
+var strings: Array = []  # bowstrings: {bone, top, bottom, nock_bone, nock, color, width}, drawn live
 
 
-## The rig for unit `id` in the current art style, or null if it has none.
+## The rig for unit or enemy `id` in the current art style, or null if it has none.
 static func find(id: String):
 	var key := ArtStyle.style_id() + "/" + id
 	if not _cache.has(key):
@@ -57,6 +60,14 @@ func _init(dir: String) -> void:
 	var a = data.get("anchor")
 	if a != null:
 		anchor = {"bone": int(a["bone"]), "at": Vector2(a["x"], a["y"])}
+	for st in data.get("strings", []):
+		strings.append({"bone": int(st["bone"]), "top": _v(st["top"]), "bottom": _v(st["bottom"]),
+			"nock_bone": int(st["nock_bone"]), "nock": _v(st["nock"]),
+			"color": Color8(int(st["color"][0]), int(st["color"][1]), int(st["color"][2])), "width": float(st["width"])})
+	var rim = data.get("rim")
+	if rim != null:
+		rim_color = Color8(int(rim["color"][0]), int(rim["color"][1]), int(rim["color"][2]))
+		rim_width = float(rim["width"])
 	var slot_of := {}
 	for i in slots.size():
 		for bone_name in names:
@@ -122,9 +133,9 @@ func draw(ci: CanvasItem, feet: Vector2, flip: bool, offs: Dictionary, g: Dictio
 	var mats := []
 	for s in slots:
 		mats.append(world[s["bone"]] * Transform2D(0.0, Vector2(0.5, 0.5), 0.0, -s["pivot"] * 0.5))
-	# The warm rim goes around the whole figure: every part's silhouette nudged around, under the art.
-	var rim := Color(RIM, alpha)
-	var rim_s := Vector2(absf(float(g.get("sx", 1.0))), absf(float(g.get("sy", 1.0)))) * RIM_WIDTH
+	# The rim goes around the whole figure: every part's silhouette nudged around, under the art.
+	var rim := Color(rim_color, alpha)
+	var rim_s := Vector2(absf(float(g.get("sx", 1.0))), absf(float(g.get("sy", 1.0)))) * rim_width
 	var steps := 16 if maxf(rim_s.x, rim_s.y) > 2.5 else 8
 	for d in steps:
 		var nudge := Transform2D(0.0, Vector2.from_angle(d * TAU / float(steps)) * rim_s)
@@ -135,6 +146,9 @@ func draw(ci: CanvasItem, feet: Vector2, flip: bool, offs: Dictionary, g: Dictio
 	for i in order:
 		ci.draw_set_transform_matrix(mats[i])
 		ci.draw_texture(slots[i]["tex"], Vector2.ZERO, Color(tint, tint.a * alpha))
+		for st in strings:
+			if st["bone"] == slots[i]["bone"]:
+				_draw_string(ci, st, world, offs, g, Color(st["color"] * tint, alpha))
 	var flash: float = g.get("flash", 0.0)
 	if flash > 0.0:
 		var c: Color = g.get("flash_c", Color.WHITE)
@@ -142,6 +156,26 @@ func draw(ci: CanvasItem, feet: Vector2, flip: bool, offs: Dictionary, g: Dictio
 			ci.draw_set_transform_matrix(mats[i])
 			ci.draw_texture(Puppet.silhouette(slots[i]["tex"]), Vector2.ZERO, Color(c, c.a * flash * alpha))
 	ci.draw_set_transform_matrix(Transform2D.IDENTITY)
+
+
+## A bowstring from tip to tip through the nock, or straight while the arrow is loosed (its
+## bone scaled to nothing). Drawn right after the bow, in screen space.
+func _draw_string(ci: CanvasItem, st: Dictionary, world: Array, offs: Dictionary, g: Dictionary, c: Color) -> void:
+	ci.draw_set_transform_matrix(Transform2D.IDENTITY)
+	var bow: Transform2D = world[st["bone"]]
+	var a: Vector2 = bow * st["top"]
+	var b: Vector2 = bow * st["bottom"]
+	var w: float = st["width"] * absf(float(g.get("sx", 1.0)))
+	var o = offs.get(st["nock_bone"])
+	if o != null and o[2].x < -0.5:
+		ci.draw_line(a, b, c, w, true)
+		return
+	var n: Vector2 = world[st["nock_bone"]] * st["nock"]
+	ci.draw_polyline(PackedVector2Array([a, n, b]), c, w, true)
+
+
+static func _v(a: Array) -> Vector2:
+	return Vector2(float(a[0]), float(a[1]))
 
 
 ## Slot draw order, back to front, after any "raise" key from the playing clips.

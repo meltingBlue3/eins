@@ -619,11 +619,11 @@ func _draw_puppet(t: Texture2D, feet: Vector2, size: Vector2, flip: bool, pose: 
 
 
 ## Draws a skeletal rig (see Rig) with the same ground shadow. Returns the y of its top.
-func _draw_rig(rig, feet: Vector2, flip: bool, rp: Dictionary) -> float:
+func _draw_rig(rig, feet: Vector2, flip: bool, rp: Dictionary, shadow_w := 26.0) -> float:
 	var g: Dictionary = rp["g"]
 	var off: Vector2 = g["offset"]
 	var lift := clampf(-off.y / 30.0, 0.0, 1.0)
-	var shadow := Vector2(26.0, 7.8) * (1.0 - 0.35 * lift)
+	var shadow := Vector2(shadow_w, shadow_w * 0.3) * (1.0 - 0.35 * lift)
 	Draw.ellipse(self, Vector2(feet.x + off.x, feet.y), shadow, Color(0, 0, 0, 0.42 * float(g["alpha"]) * (1.0 - 0.5 * lift)))
 	rig.draw(self, feet, flip, rig.sample(rp["layers"]), g)
 	return feet.y + off.y - rig.height * float(g["sy"])
@@ -635,16 +635,15 @@ func _draw_unit(u) -> void:
 	var pose := motion.unit_pose(u, _time)
 	var rig = Rig.find(u.id)
 	var top: float
-	if rig != null:
-		top = _draw_rig(rig, _unit_feet(u), _facing_left(u, u.face), motion.unit_rig(u, _time))
-	elif t != null:
-		var size := ArtStyle.screen_size(t)
-		var flip := _facing_left(u, u.face)
-		top = _draw_puppet(t, _unit_feet(u), size, flip, pose, 26.0)
+	if rig != null or t != null:
+		if rig != null:
+			top = _draw_rig(rig, _unit_feet(u), _facing_left(u, u.face), motion.unit_rig(u, _time))
+		else:
+			top = _draw_puppet(t, _unit_feet(u), ArtStyle.screen_size(t), _facing_left(u, u.face), pose, 26.0)
 		var glow := motion.unit_glow(u)
 		if glow > 0.0:
 			# The staff orb or lantern brightens while the spell gathers.
-			var at := motion.unit_anchor(u, _unit_feet(u), size, flip, _time)
+			var at := _unit_anchor(u)
 			var c := Color(u.def["color"]).lightened(0.4)
 			for i in 3:
 				draw_circle(at, (6.0 + i * 6.0) * (0.6 + 0.4 * glow), Color(c, 0.22 * glow / (i + 1)), true, -1.0, true)
@@ -702,7 +701,12 @@ func _draw_enemy(e) -> void:
 		return
 	var r: float = float(e.def["size"]) * TILE
 	var feet := _enemy_feet(e)
-	var top := _draw_puppet(t, feet, ArtStyle.screen_size(t), _facing_left(e, e.face), pose, r * 0.9)
+	var rig = Rig.find(e.type)
+	var top: float
+	if rig != null:
+		top = _draw_rig(rig, feet, _facing_left(e, e.face), motion.enemy_rig(e, _time), r * 0.9)
+	else:
+		top = _draw_puppet(t, feet, ArtStyle.screen_size(t), _facing_left(e, e.face), pose, r * 0.9)
 	if e.hp < e.max_hp:
 		var ratio: float = e.hp / e.max_hp
 		Draw.bar(self, Vector2(feet.x - 22.0, top - 8.0), 44.0, 4, ratio, Color("ef5b5b"))
@@ -713,8 +717,12 @@ func _draw_ghost(g: Dictionary) -> void:
 	var pose := motion.ghost_pose(g, _time)
 	if g["enemy"]:
 		var t := ArtStyle.tex("enemies", o.type)
-		if t != null:
-			_draw_puppet(t, _enemy_feet(o), ArtStyle.screen_size(t), _facing_left(o, o.face), pose, float(o.def["size"]) * TILE * 0.9)
+		var shadow_w: float = float(o.def["size"]) * TILE * 0.9
+		var erig = Rig.find(o.type)
+		if erig != null:
+			_draw_rig(erig, _enemy_feet(o), _facing_left(o, o.face), motion.ghost_rig(g, _time), shadow_w)
+		elif t != null:
+			_draw_puppet(t, _enemy_feet(o), ArtStyle.screen_size(t), _facing_left(o, o.face), pose, shadow_w)
 		return
 	var rig = Rig.find(o.id)
 	if rig != null:

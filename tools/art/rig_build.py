@@ -23,6 +23,13 @@ The spec is written in parts-sheet pixels so joints can be read straight off the
   anchor  {bone, at}: where shots leave from (a point inside that bone's part)
   swing   {bone, radius, from, to}: blade arc drawn on a melee hit, centred on that bone's joint;
           angles in degrees clockwise from straight up, as if facing right
+  strings [{bone, top, bottom, nock: {bone, at}, color, width}]: a bowstring drawn at runtime from
+          two points on one part (the bow tips) through a point on another (the arrow's nock), so it
+          bends as the hand draws; while the nock's bone is scaled to nothing (arrow loosed) it is straight
+  ink     optional [r, g, b] ink line baked around every part, or null for none
+          (default: the unit sprites' ink; fog creatures use null, their pieces blend into each other)
+  rim     optional {color: [r, g, b], width}: the outline drawn around the whole figure at runtime
+          (default: the units' warm lamplight rim; enemies use their cold dark ink)
   clips   copied as-is; see scripts/anim/rig.gd for the format
 """
 
@@ -41,9 +48,9 @@ INK = ((30, 26, 44), 1.0)  # same ink line as the unit sprites; the warm rim is 
 PAD = 4  # stored pixels of empty border around each part
 
 
-def ink_line(img: Image.Image) -> Image.Image:
+def ink_line(img: Image.Image, color) -> Image.Image:
     """Bake the ink outline around a part without changing the image size."""
-    color, width = INK
+    width = INK[1]
     radius = width * STORE_SCALE
     src = np.asarray(img).astype(np.float32) / 255.0
     dist = ndimage.distance_transform_edt(src[:, :, 3] < 0.4)
@@ -56,7 +63,7 @@ def ink_line(img: Image.Image) -> Image.Image:
     return out
 
 
-def cut_part(sheet: np.ndarray, box, scale: float, erase=()):
+def cut_part(sheet: np.ndarray, box, scale: float, erase=(), ink=INK[0]):
     """Returns the stored part image and the stored-pixel position of sheet point (0, 0) in it."""
     x0, y0, x1, y1 = box
     piece = sheet[y0:y1, x0:x1].copy()
@@ -78,7 +85,8 @@ def cut_part(sheet: np.ndarray, box, scale: float, erase=()):
     pad = PAD + int(np.ceil(INK[1] * STORE_SCALE))
     canvas = Image.new("RGBA", (w + pad * 2, h + pad * 2), (0, 0, 0, 0))
     canvas.alpha_composite(img, (pad, pad))
-    canvas = ink_line(canvas)
+    if ink:
+        canvas = ink_line(canvas, tuple(ink))
     # sheet point p lands at (p - box origin) * scale + pad
     return canvas, (pad - x0 * scale, pad - y0 * scale)
 
@@ -99,7 +107,8 @@ def build(rig_id: str, style: str) -> None:
     part_scale = {b["name"]: scale * float(scales.get(b["part"], 1.0)) for b in spec["bones"]}
     origin = {}  # bone -> stored-pixel position of sheet (0, 0) in its part image
     for b in spec["bones"]:
-        img, o = cut_part(sheet, spec["parts"][b["part"]], part_scale[b["name"]], spec.get("erase", {}).get(b["part"], ()))
+        img, o = cut_part(sheet, spec["parts"][b["part"]], part_scale[b["name"]], spec.get("erase", {}).get(b["part"], ()),
+                          spec.get("ink", INK[0]))
         img.save(out_dir / f"{b['name']}.png")
         origin[b["name"]] = o
 
@@ -134,8 +143,22 @@ def build(rig_id: str, style: str) -> None:
     if swing:
         swing = dict(swing, bone=names.index(swing["bone"]))
 
+    def local(bone, pt):
+        """A sheet point inside `bone`'s part, in screen px from that bone's joint."""
+        b = by_name[bone]
+        kb = part_scale[bone] / STORE_SCALE
+        return [round((pt[0] - b["pivot"][0]) * kb, 2), round((pt[1] - b["pivot"][1]) * kb, 2)]
+
+    strings = []
+    for st in spec.get("strings", []):
+        strings.append({"bone": names.index(st["bone"]), "top": local(st["bone"], st["top"]),
+                        "bottom": local(st["bone"], st["bottom"]), "nock_bone": names.index(st["nock"]["bone"]),
+                        "nock": local(st["nock"]["bone"], st["nock"]["at"]),
+                        "color": st.get("color", [232, 222, 196]), "width": st.get("width", 1.0)})
+
     rig = {"source": f"art_src/rigs/{rig_id}.json (built by tools/art/rig_build.py; do not edit)",
-           "bones": bones, "slots": slots, "anchor": anchor, "swing": swing, "clips": spec.get("clips", {})}
+           "bones": bones, "slots": slots, "anchor": anchor, "swing": swing, "rim": spec.get("rim"), "strings": strings,
+           "clips": spec.get("clips", {})}
     (out_dir / "rig.json").write_text(json.dumps(rig, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{rig_id}: {len(bones)} bones, {len(slots)} slots -> {out_dir.relative_to(ROOT)}")
 
